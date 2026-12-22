@@ -71,3 +71,42 @@ The Gmail account needs 2-Step Verification enabled to create an app password.
 - Agoda's login flow changes sometimes (password, one-time code, email link), so the login code may need updating.
 - I have not checked Agoda's terms of use on automation. Read them before using this on your own account.
 - Never commit your `.env` file: it contains your passwords and tokens.
+
+## Connexion à l'app Cherry Blossom
+
+L'onglet **Prix** de l'app Cherry Blossom peut piloter l'agent à la place de Telegram (Telegram continue de marcher avec `bot.py`).
+
+- `serveur_app.py` : petit serveur MCP local que l'app appelle (`analyser_prix`, `lancer_changement_prix`, `etat_changement_prix`).
+- `application_prix.py` : la même logique que `bot.py` après le « OK ».
+
+Installation (une fois) :
+1. `venv\Scripts\pip install mcp==2.3.0`
+2. Dans l'app Claude (bureau) : Paramètres → Développeur → Modifier la config, puis ajouter dans `claude_desktop_config.json` :
+   ```json
+   {
+     "mcpServers": {
+       "agent-prix": {
+         "command": "C:\\Users\\Gab\\OneDrive\\Documents\\GABRIEL\\Agent changement prix\\venv\\Scripts\\python.exe",
+         "args": ["C:\\Users\\Gab\\OneDrive\\Documents\\GABRIEL\\Agent changement prix\\serveur_app.py"]
+       }
+     }
+   }
+   ```
+3. Redémarrer l'app Claude, ouvrir l'app Cherry Blossom dedans, onglet Prix.
+
+L'app n'applique rien sur Agoda sans le bouton « Confirmer ».
+
+## Version en ligne (utilisable depuis n'importe quel iPhone)
+
+L'agent peut tourner sur un serveur avec le `Dockerfile` : il démarre alors en mode « serveur » (`AGENT_MODE=serveur`), avec Chromium sans écran.
+
+Variables à régler sur l'hébergeur (jamais dans le code) :
+`GROQ_API_KEY`, `AGODA_USERNAME`, `AGODA_PASSWORD`, `GMAIL_APP_PASSWORD`, et `AGENT_SECRET` (au moins 24 lettres ou chiffres, inventé par toi).
+
+L'adresse de l'agent est alors `https://<ton-serveur>/<AGENT_SECRET>/mcp`. Garde-la secrète : quiconque la connaît peut appeler l'agent.
+Dans Claude : Paramètres → Connecteurs → Ajouter un connecteur personnalisé, nom **Agent prix**, avec cette adresse.
+
+## Comptes rendus d'erreurs
+
+`compte_rendu.py` écrit, après chaque changement de prix, ce qui a marché et ce qui a raté (étape, propriété, cause probable, que faire).
+Si une propriété rate, l'agent continue avec les autres. Les comptes rendus sont gardés dans `logs/comptes_rendus.jsonl` et affichés dans l'onglet Prix de l'app.

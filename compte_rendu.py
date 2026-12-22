@@ -1,0 +1,92 @@
+"""Compte rendu des erreurs de l'agent, écrit en français simple.
+
+Chaque changement de prix produit un compte rendu :
+  - ce qui a marché (propriété par propriété),
+  - ce qui a raté, à quelle étape, la cause probable et quoi faire.
+Il est renvoyé à l'app et gardé dans logs/comptes_rendus.jsonl.
+"""
+import json
+import os
+from datetime import datetime
+
+DOSSIER_LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+
+
+def expliquer(erreur, etape):
+    """Transforme une erreur Python en explication compréhensible."""
+    nom = type(erreur).__name__
+    texte = str(erreur)
+    if nom == "TimeoutError" or "Timeout" in texte:
+        return ("Agoda n'a pas affiché à temps l'élément que l'agent attendait.",
+                "Souvent une fenêtre pop-up qui cache la page, une page lente, ou Agoda qui a changé un bouton. "
+                "Relance une fois. Si l'erreur revient au même endroit, le sélecteur de ce bouton est à mettre à jour dans agoda_updater.py.")
+    if nom == "KeyError":
+        return (f"Le nom {texte} n'existe pas dans la liste PROPRIETES de agoda_updater.py.",
+                "Vérifie l'orthographe dans ton message, ou ajoute ce nom dans PROPRIETES.")
+    if "imap" in type(erreur).__module__ or "AUTHENTICATIONFAILED" in texte:
+        return ("L'agent n'a pas pu lire Gmail pour récupérer le lien de connexion Agoda.",
+                "Vérifie GMAIL_APP_PASSWORD (mot de passe d'application Google) dans les réglages de l'agent.")
+    if "net::" in texte or "ERR_" in texte:
+        return ("La page Agoda ne s'est pas chargée (problème de réseau).",
+                "Vérifie la connexion internet du serveur ou du PC, puis relance.")
+    if "Executable doesn't exist" in texte:
+        return ("Le navigateur Chromium de Playwright n'est pas installé.",
+                "Sur le PC : lance « playwright install chromium ». Sur le serveur, l'image Docker l'inclut déjà.")
+    return (f"Erreur inattendue pendant l'étape « {etape} ».",
+            "Relance une fois. Si elle revient, envoie le détail technique à Claude pour qu'il corrige le code.")
+
+
+class CompteRendu:
+    def __init__(self):
+        self.debut = datetime.now()
+        self.reussites = []
+        self.erreurs = []
+
+    def reussite(self, texte):
+        self.reussites.append(texte)
+
+    def erreur(self, etape, erreur=None, quoi=None, que_faire=None, propriete=None):
+        if erreur is not None:
+            q, f = expliquer(erreur, etape)
+            quoi, que_faire = quoi or q, que_faire or f
+        self.erreurs.append({
+            "heure": datetime.now().strftime("%H:%M:%S"),
+            "etape": etape,
+            "propriete": propriete,
+            "quoi": quoi,
+            "que_faire": que_faire,
+            "detail_technique": f"{type(erreur).__name__}: {str(erreur)[:400]}" if erreur is not None else None,
+        })
+
+    def resume(self):
+        if not self.erreurs:
+            return f"Tout s'est bien passé ({len(self.reussites)} étape(s) réussie(s))."
+        if not self.reussites:
+            return f"Échec : {len(self.erreurs)} erreur(s), rien n'a été modifié."
+        return f"Terminé avec {len(self.erreurs)} erreur(s) : {len(self.reussites)} étape(s) réussie(s), voir le détail."
+
+    def en_dict(self):
+        return {
+            "date": self.debut.isoformat(timespec="seconds"),
+            "resume": self.resume(),
+            "reussites": self.reussites,
+            "erreurs": self.erreurs,
+        }
+
+    def sauvegarder(self):
+        try:
+            os.makedirs(DOSSIER_LOGS, exist_ok=True)
+            with open(os.path.join(DOSSIER_LOGS, "comptes_rendus.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(self.en_dict(), ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # pas grave si le disque n'est pas accessible (serveur)
+
+
+def derniers(n=10):
+    """Lit les n derniers comptes rendus enregistrés."""
+    try:
+        with open(os.path.join(DOSSIER_LOGS, "comptes_rendus.jsonl"), encoding="utf-8") as f:
+            lignes = f.readlines()[-n:]
+        return [json.loads(l) for l in reversed(lignes)]
+    except (OSError, json.JSONDecodeError):
+        return []
