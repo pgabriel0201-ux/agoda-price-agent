@@ -143,10 +143,10 @@ docker network inspect "$RESEAU" >/dev/null 2>&1 || docker network create "$RESE
 # ---------------------------------------------------------------- 6. Agent
 etape "6/6 Construction et lancement de l'agent (la 1re fois : 5 à 10 minutes)"
 docker build -q -t agent-prix . >/dev/null
-mkdir -p logs
+mkdir -p logs reglages
 docker rm -f agent-prix >/dev/null 2>&1 || true
 docker run -d --name agent-prix --restart unless-stopped --init --shm-size=1g \
-  --network "$RESEAU" "${ETIQUETTES[@]}" --env-file .env -v "$DOSSIER/logs:/app/logs" agent-prix >/dev/null
+  --network "$RESEAU" "${ETIQUETTES[@]}" --env-file .env -v "$DOSSIER/logs:/app/logs" -v "$DOSSIER/reglages:/app/reglages" agent-prix >/dev/null
 sleep 5
 docker ps --filter name=^agent-prix$ --filter status=running -q | grep -q . \
   || { docker logs --tail 30 agent-prix; stop "l'agent s'est arrêté (voir ci-dessus)."; }

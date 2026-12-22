@@ -7,6 +7,7 @@ COPY *.py ./
 ENV AGENT_MODE=serveur \
     NAVIGATEUR_SANS_ECRAN=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=8000
+    PORT=8000 \
+    TZ=ICT-7
 EXPOSE 8000
 CMD ["python", "serveur_app.py"]

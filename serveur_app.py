@@ -4,6 +4,7 @@ L'app (ouverte dans l'app Claude sur cet ordinateur) appelle ces outils :
   - analyser_prix(message)            -> le JSON des prix, à vérifier
   - lancer_changement_prix(donnees)   -> démarre la mise à jour Agoda (après confirmation dans l'app)
   - etat_changement_prix(travail_id)  -> suivi étape par étape
+  - baisse_soir_etat / baisse_soir_regler -> baisse automatique du soir (voir baisse_soir.py)
 
 Rien n'est modifié sur Agoda sans que tu aies appuyé sur « Confirmer » dans l'app.
 
@@ -97,18 +98,28 @@ async def analyser_prix(message: str) -> dict:
     return {"donnees": donnees, "noms_inconnus": inconnus}
 
 
-@serveur.tool(description="Lance la mise à jour des prix sur Agoda avec un JSON renvoyé par analyser_prix. À appeler seulement après la confirmation de l'utilisateur.")
-async def lancer_changement_prix(donnees: dict) -> dict:
-    sys.stdout = JOURNAL
+def _lancer(donnees, origine):
+    """Démarre un changement de prix dans un fil à part. Un seul à la fois.
+
+    Renvoie (travail_id, deja_en_cours).
+    """
     with VERROU:
         en_cours = _travail_en_cours()
         if en_cours:
-            return {"travail_id": en_cours, "deja_en_cours": True}
+            return en_cours, True
         travail_id = uuid.uuid4().hex[:10]
-        TRAVAUX[travail_id] = {"etat": "en_cours", "journal": [], "details": [], "debut": datetime.now().isoformat(timespec="seconds")}
-    _ajouter(travail_id, "Demande reçue depuis l'app.")
+        TRAVAUX[travail_id] = {"etat": "en_cours", "origine": origine, "journal": [], "details": [],
+                               "debut": datetime.now().isoformat(timespec="seconds")}
+    _ajouter(travail_id, f"Demande reçue ({origine}).")
     threading.Thread(target=_executer, args=(travail_id, copy.deepcopy(donnees)), daemon=True).start()
-    return {"travail_id": travail_id, "deja_en_cours": False}
+    return travail_id, False
+
+
+@serveur.tool(description="Lance la mise à jour des prix sur Agoda avec un JSON renvoyé par analyser_prix. À appeler seulement après la confirmation de l'utilisateur.")
+async def lancer_changement_prix(donnees: dict) -> dict:
+    sys.stdout = JOURNAL
+    travail_id, deja = _lancer(donnees, "app")
+    return {"travail_id": travail_id, "deja_en_cours": deja}
 
 
 @serveur.tool(description="Donne l'état d'une mise à jour de prix lancée avec lancer_changement_prix.")
@@ -127,12 +138,79 @@ async def comptes_rendus_recents(nombre: int = 10) -> dict:
     return {"comptes_rendus": derniers(max(1, min(nombre, 50)))}
 
 
+# ---------------------------------------------------------------- Baisse du soir (17h)
+def _boucle_baisse_soir():
+    """Tourne en fond sur le serveur : toutes les 30 secondes, regarde s'il est l'heure de la baisse du soir."""
+    import time
+    import baisse_soir
+
+    while True:
+        try:
+            reglages = baisse_soir.lire()
+            oui, _raison = baisse_soir.a_faire(reglages)
+            if oui:
+                instant = baisse_soir.maintenant()
+                jour = instant.strftime("%Y-%m-%d")
+                travail_id, deja = _lancer(baisse_soir.donnees_du_jour(reglages, instant), f"baisse du soir {reglages['prix']} VND")
+                # Si un autre changement est déjà en cours (lancé depuis l'app), on réessaie au prochain tour.
+                if not deja:
+                    essais = (reglages["historique"].get(jour) or {}).get("essais", 0) + 1
+                    baisse_soir.noter(jour, essais=essais, dernier_essai=instant.isoformat(timespec="seconds"),
+                                      resultat="en_cours", travail_id=travail_id, prix=reglages["prix"])
+                    while TRAVAUX[travail_id]["etat"] == "en_cours":
+                        time.sleep(5)
+                    t = TRAVAUX[travail_id]
+                    baisse_soir.noter(jour, resultat=t["etat"], fin=t.get("fin"))
+        except Exception:
+            sys.__stderr__.write("Baisse du soir : " + traceback.format_exc()[-800:] + "\n")
+        time.sleep(30)
+
+
+def _etat_baisse_soir():
+    import baisse_soir
+
+    reglages = baisse_soir.lire()
+    oui, raison = baisse_soir.a_faire(reglages)
+    aujourd_hui = baisse_soir.maintenant().strftime("%Y-%m-%d")
+    return {
+        "actif": reglages["actif"],
+        "prix": reglages["prix"],
+        "heure": reglages["heure"],
+        "proprietes": reglages["proprietes"],
+        "dates_exclues": reglages["dates_exclues"],
+        "aujourd_hui": aujourd_hui,
+        "aujourd_hui_statut": "à lancer" if oui else raison,
+        "prochaine_baisse": baisse_soir.prochaine_baisse(reglages),
+        "historique": dict(sorted(reglages["historique"].items())[-10:]),
+        "heure_serveur_vietnam": baisse_soir.maintenant().strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+@serveur.tool(description="État de la baisse du soir : chaque jour à l'heure choisie (17:00 par défaut, heure du Vietnam), le prix des chambres de la nuit même passe au prix choisi sur Agoda, sauf les dates exclues.")
+async def baisse_soir_etat() -> dict:
+    return _etat_baisse_soir()
+
+
+@serveur.tool(description="Change la baisse du soir. Tous les champs sont facultatifs : actif (true/false), prix (VND, le montant tapé sur Agoda), heure (HH:MM, heure du Vietnam), ajouter_dates_exclues / retirer_dates_exclues (listes de dates AAAA-MM-JJ où la baisse ne s'applique pas).")
+async def baisse_soir_regler(actif: bool | None = None, prix: int | None = None, heure: str | None = None,
+                             ajouter_dates_exclues: list[str] | None = None, retirer_dates_exclues: list[str] | None = None) -> dict:
+    import baisse_soir
+
+    try:
+        baisse_soir.regler(actif, prix, heure, ajouter_dates_exclues, retirer_dates_exclues)
+    except ValueError as e:
+        return {"erreur": str(e), **_etat_baisse_soir()}
+    return _etat_baisse_soir()
+
+
 if __name__ == "__main__":
     if os.getenv("AGENT_MODE") == "serveur":
         # Mode en ligne : l'adresse contient un secret, seul qui la connaît peut appeler l'agent.
         secret = os.getenv("AGENT_SECRET", "")
         if len(secret) < 24 or not secret.isalnum():
             sys.exit("AGENT_SECRET doit contenir au moins 24 lettres ou chiffres.")
+        # La baisse du soir ne tourne que sur le serveur (allumé 24h/24), pas sur le PC.
+        threading.Thread(target=_boucle_baisse_soir, daemon=True).start()
         serveur.run(
             "streamable-http",
             host="0.0.0.0",

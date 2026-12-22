@@ -121,3 +121,10 @@ curl -fsSL https://raw.githubusercontent.com/pgabriel0201-ux/agoda-price-agent/a
 
 Le script installe Docker, demande les secrets une seule fois (rangés dans /opt/agent-prix/.env), lance l'agent et Caddy (HTTPS automatique), puis affiche l'adresse à ajouter dans Claude comme connecteur « Agent prix ».
 Pour mettre à jour : `bash /opt/agent-prix/installer_vps.sh`.
+
+## Baisse du soir (automatique, sur le serveur)
+
+Chaque jour à 17:00 (heure du Vietnam), l'agent met le prix des chambres de la nuit même au prix choisi, sur les 4 propriétés (pas les maisons entières), sauf les dates exclues.
+Tout se règle dans l'app, onglet Prix, carte « Baisse du soir » : prix tapé sur Agoda, heure, activer/désactiver, jours sans baisse.
+Si la baisse rate, l'agent réessaie une fois 15 minutes plus tard ; le résultat est dans les comptes rendus.
+Les réglages sont dans reglages/baisse_soir.json (gardé sur le VPS dans /opt/agent-prix/reglages).
