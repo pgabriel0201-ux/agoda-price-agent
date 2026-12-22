@@ -29,7 +29,7 @@ ATTENTE_AVANT_NOUVEL_ESSAI = timedelta(minutes=15)
 PAR_DEFAUT = {
     "actif": True,
     "heure": "17:00",
-    "prix": None,  # à choisir dans l'app : tant qu'il est vide, rien ne se lance
+    "prix": 748750,  # 599000 net après les 20 % de commission Agoda (choisi par Gab le 22/12/2026)
     "proprietes": ["NTMK", "CALMETTE", "BV_84", "BV_242"],
     "dates_exclues": ["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"],
     "historique": {},  # "2026-12-22": {"essais": 1, "dernier_essai": "...", "resultat": "termine"}
