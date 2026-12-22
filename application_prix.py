@@ -14,6 +14,27 @@ from compte_rendu import CompteRendu
 
 JOURS_SEMAINE_SANS_WE = ["Mon", "Tue", "Wed", "Thu", "Sun"]
 JOURS_WE = ["Fri", "Sat"]
+TOUS_LES_JOURS = JOURS_SEMAINE_SANS_WE + JOURS_WE
+
+
+def passages(bloc):
+    """Liste des passages à faire sur Agoda pour un bloc de prix.
+
+    - même prix en semaine et le week-end (ou un seul prix donné) : UN passage, tous les jours ;
+    - prix différents : deux passages (semaine, puis week-end) ;
+    - un seul des deux : seulement celui-là.
+    Chaque passage est (libellé, prix, jours).
+    """
+    prix_semaine = (bloc.get("semaine") or {}).get("prix")
+    prix_weekend = (bloc.get("weekend") or {}).get("prix")
+    if prix_semaine and prix_weekend and str(prix_semaine) == str(prix_weekend):
+        return [("tous les jours", prix_semaine, TOUS_LES_JOURS)]
+    liste = []
+    if prix_semaine:
+        liste.append(("semaine", prix_semaine, JOURS_SEMAINE_SANS_WE))
+    if prix_weekend:
+        liste.append(("week-end", prix_weekend, JOURS_WE))
+    return liste
 
 
 def preparer(donnees):
@@ -71,12 +92,7 @@ async def appliquer_donnees(donnees, journal):
         debut, fin = donnees["date_debut"], donnees["date_fin"]
         for bloc in donnees.get("blocs") or []:
             for nom in bloc["proprietes"]:
-                semaine = bloc.get("semaine") or {}
-                weekend = bloc.get("weekend") or {}
-                for libelle, prix, jours in (("semaine", semaine.get("prix"), JOURS_SEMAINE_SANS_WE),
-                                             ("week-end", weekend.get("prix"), JOURS_WE)):
-                    if not prix:
-                        continue
+                for libelle, prix, jours in passages(bloc):
                     etape = f"Prix {libelle} des chambres"
                     journal(f"{nom} : prix {libelle} {prix}…")
                     try:

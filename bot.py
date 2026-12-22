@@ -3,6 +3,7 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, fil
 from parser import parser_message
 from playwright.async_api import async_playwright
 from agoda_updater import connexion, _delai_humain, appliquer_prix_toutes_chambres, appliquer_prix_maisons, PROPRIETES
+from application_prix import passages
 import os
 import json
 import time
@@ -53,10 +54,12 @@ async def gerer_message(update, context):
 
                     for bloc in donnees["blocs"]:
                         for nom_propriete in bloc["proprietes"]:
-                            if bloc["semaine"] and bloc["semaine"]["prix"]:
-                                await appliquer_prix_toutes_chambres(page, nom_propriete, donnees["date_debut"], donnees["date_fin"], bloc["semaine"]["prix"], ["Mon", "Tue", "Wed", "Thu", "Sun"])
+                            print("propriété :", nom_propriete)
+                            # Un seul passage si le prix est le même tous les jours, deux sinon (voir passages()).
+                            for libelle, prix, jours in passages(bloc):
+                                print("passage :", libelle, prix)
+                                await appliquer_prix_toutes_chambres(page, nom_propriete, donnees["date_debut"], donnees["date_fin"], prix, jours)
                                 _delai_humain()
-                            await appliquer_prix_toutes_chambres(page, nom_propriete, donnees["date_debut"], donnees["date_fin"], bloc["weekend"]["prix"], ["Fri", "Sat"])
 
                     for maison in donnees["maisons"]:
                         if maison["prix"]:
