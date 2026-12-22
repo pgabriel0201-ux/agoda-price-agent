@@ -12,7 +12,8 @@
 #   3. te demande tes secrets UNE fois et les range dans /opt/agent-prix/.env (lisible par root seulement) ;
 #   4. choisit une adresse web pour le serveur ;
 #   5. construit et lance l'agent dans Docker ;
-#   6. lance Caddy, qui met le cadenas HTTPS automatiquement, puis t'affiche l'adresse à coller dans Claude.
+#   6. HTTPS : passe par Traefik s'il existe déjà (Docker Manager Hostinger), sinon lance Caddy ;
+#      puis vérifie que l'agent répond et t'affiche l'adresse à coller dans Claude.
 set -euo pipefail
 
 DEPOT="https://github.com/pgabriel0201-ux/agoda-price-agent.git"
@@ -95,35 +96,70 @@ fi
 echo "$DOMAINE" > .domaine
 echo "Adresse choisie : $DOMAINE"
 
-# ---------------------------------------------------------------- 5. Agent
-etape "5/6 Construction et lancement de l'agent (la 1re fois : 5 à 10 minutes)"
+# ---------------------------------------------------------------- 5. HTTPS : qui s'en occupe ?
+etape "5/6 HTTPS"
+# Si un Traefik tourne déjà (c'est le cas avec le Docker Manager de Hostinger), on passe par lui
+# au lieu de lancer Caddy : les deux ne peuvent pas utiliser les ports 80 et 443 en même temps.
+docker rm -f caddy-agent >/dev/null 2>&1 || true
+TRAEFIK="$(docker ps --format '{{.Names}} {{.Image}}' | awk '$2 ~ /(^|\/)traefik(:|@|$)/ {print $1; exit}')"
+if [ -n "$TRAEFIK" ]; then
+  ARGS="$(docker inspect -f '{{join .Args "\n"}}' "$TRAEFIK" 2>/dev/null; docker exec "$TRAEFIK" cat /etc/traefik/traefik.yml /etc/traefik/traefik.yaml /traefik.yml 2>/dev/null || true)"
+  # Valeurs du modèle Hostinger, remplacées par celles trouvées dans la config de Traefik si elles existent.
+  ENTREE="websecure"; RESOLVEUR="letsencrypt"
+  E="$(printf '%s\n' "$ARGS" | sed -n 's/^--entry[pP]oints\.\([^.=]*\)\.address=:443$/\1/p' | head -1)"; [ -n "$E" ] && ENTREE="$E"
+  R="$(printf '%s\n' "$ARGS" | sed -n 's/^--certificates[rR]esolvers\.\([^.=]*\)\..*/\1/p' | head -1)"; [ -n "$R" ] && RESOLVEUR="$R"
+  if docker network inspect traefik-proxy >/dev/null 2>&1; then RESEAU="traefik-proxy"
+  else
+    RESEAU="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' "$TRAEFIK" | grep -v '^bridge$' | grep -v '^$' | head -1)"
+    # Traefik en mode « host » (branché directement sur le serveur) : il joint les conteneurs sur notre propre réseau.
+    [ -z "$RESEAU" ] || [ "$RESEAU" = "host" ] && RESEAU="agent-prix-net"
+  fi
+  echo "Traefik trouvé ($TRAEFIK) : réseau $RESEAU, entrée $ENTREE, certificats $RESOLVEUR."
+  # Règle très précise (ton adresse + ton code secret) : elle ne gêne aucun autre site servi par Traefik.
+  ETIQUETTES=(
+    --label "traefik.enable=true"
+    --label "traefik.docker.network=$RESEAU"
+    --label "traefik.http.routers.agentprix.rule=Host(\`$DOMAINE\`) && PathPrefix(\`/$SECRET\`)"
+    --label "traefik.http.routers.agentprix.entrypoints=$ENTREE"
+    --label "traefik.http.routers.agentprix.tls=true"
+    --label "traefik.http.routers.agentprix.tls.certresolver=$RESOLVEUR"
+    --label "traefik.http.services.agentprix.loadbalancer.server.port=8000"
+  )
+  MODE="traefik"
+else
+  if command -v ss >/dev/null && ss -ltnH '( sport = :80 or sport = :443 )' | grep -q .; then
+    ss -ltnp '( sport = :80 or sport = :443 )'
+    stop "un autre programme utilise déjà le port 80 ou 443 (voir ci-dessus). Envoie cette capture à Claude."
+  fi
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
+  fi
+  ETIQUETTES=()
+  MODE="caddy"
+  echo "Pas de Traefik : j'utiliserai Caddy pour le HTTPS."
+fi
 docker network inspect "$RESEAU" >/dev/null 2>&1 || docker network create "$RESEAU" >/dev/null
+
+# ---------------------------------------------------------------- 6. Agent
+etape "6/6 Construction et lancement de l'agent (la 1re fois : 5 à 10 minutes)"
 docker build -q -t agent-prix . >/dev/null
 mkdir -p logs
 docker rm -f agent-prix >/dev/null 2>&1 || true
 docker run -d --name agent-prix --restart unless-stopped --init --shm-size=1g \
-  --network "$RESEAU" --env-file .env -v "$DOSSIER/logs:/app/logs" agent-prix >/dev/null
+  --network "$RESEAU" "${ETIQUETTES[@]}" --env-file .env -v "$DOSSIER/logs:/app/logs" agent-prix >/dev/null
 sleep 5
 docker ps --filter name=^agent-prix$ --filter status=running -q | grep -q . \
   || { docker logs --tail 30 agent-prix; stop "l'agent s'est arrêté (voir ci-dessus)."; }
 echo "Agent lancé."
 
-# ---------------------------------------------------------------- 6. HTTPS
-etape "6/6 HTTPS (Caddy)"
-if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
+if [ "$MODE" = "caddy" ]; then
+  mkdir -p caddy
+  printf '%s {\n\treverse_proxy agent-prix:8000\n}\n' "$DOMAINE" > caddy/Caddyfile
+  docker run -d --name caddy-agent --restart unless-stopped --network "$RESEAU" \
+    -p 80:80 -p 443:443 \
+    -v "$DOSSIER/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+    -v caddy_data:/data -v caddy_config:/config caddy:2 >/dev/null
 fi
-docker rm -f caddy-agent >/dev/null 2>&1 || true
-if command -v ss >/dev/null && ss -ltnH '( sport = :80 or sport = :443 )' | grep -q .; then
-  ss -ltnp '( sport = :80 or sport = :443 )'
-  stop "un autre programme utilise déjà le port 80 ou 443 (voir ci-dessus). Envoie cette capture à Claude."
-fi
-mkdir -p caddy
-printf '%s {\n\treverse_proxy agent-prix:8000\n}\n' "$DOMAINE" > caddy/Caddyfile
-docker run -d --name caddy-agent --restart unless-stopped --network "$RESEAU" \
-  -p 80:80 -p 443:443 \
-  -v "$DOSSIER/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
-  -v caddy_data:/data -v caddy_config:/config caddy:2 >/dev/null
 
 URL="https://${DOMAINE}/${SECRET}/mcp"
 echo "Obtention du certificat HTTPS..."
@@ -138,7 +174,7 @@ for _ in $(seq 1 30); do
 done
 if [ "$CODE" != "200" ]; then
   echo "Dernière réponse : $CODE"
-  docker logs --tail 20 caddy-agent
+  if [ "$MODE" = "caddy" ]; then docker logs --tail 20 caddy-agent; else docker logs --tail 20 "$TRAEFIK" 2>&1 | grep -i -E "agentprix|acme|error" | tail -10; fi
   stop "le HTTPS ne répond pas encore. Vérifie le pare-feu Hostinger (ports 80 et 443 ouverts), puis relance le script."
 fi
 
