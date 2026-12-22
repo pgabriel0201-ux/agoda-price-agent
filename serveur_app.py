@@ -183,6 +183,64 @@ async def diagnostic_calendrier_agoda(propriete: str = "NTMK", date_debut: str |
     return {"travail_id": travail_id, "deja_en_cours": False}
 
 
+@serveur.tool(description="Dernière photo et texte de la page Agoda gardés quand la connexion a raté (pour comprendre pourquoi). Lecture seule.")
+async def derniere_capture_connexion() -> dict:
+    import json as _json
+    chemin = os.path.join(DOSSIER, "logs", "connexion_agoda.json")
+    if not os.path.exists(chemin):
+        return {"capture": None}
+    with open(chemin, encoding="utf-8") as f:
+        capture = _json.load(f)
+    capture["date"] = datetime.fromtimestamp(os.path.getmtime(chemin)).isoformat(timespec="seconds")
+    return {"capture": capture}
+
+
+# ---------------------------------------------------------------- Mise à jour du code depuis GitHub
+DEPOT_BRUT = "https://raw.githubusercontent.com/pgabriel0201-ux/agoda-price-agent/{branche}/{fichier}"
+FICHIERS_CODE = ["serveur_app.py", "application_prix.py", "compte_rendu.py", "baisse_soir.py", "mails_reservation.py",
+                 "lecture_agoda.py", "agoda_updater.py", "parser.py"]
+
+
+@serveur.tool(description="Met à jour le code de l'agent depuis son dépôt GitHub (fichiers Python seulement), vérifie chaque fichier puis redémarre l'agent (environ 10 secondes). Refusé si un changement de prix est en cours. Les réglages et les secrets ne changent pas.")
+async def mettre_a_jour_agent(branche: str = "app-cherry-blossom") -> dict:
+    import py_compile
+    import tempfile
+    import httpx
+
+    if branche not in ("main", "app-cherry-blossom"):
+        return {"erreur": "Branche refusée (main ou app-cherry-blossom seulement)."}
+    if _travail_en_cours():
+        return {"erreur": "Un travail est en cours sur Agoda : réessaie quand il est fini."}
+    nouveaux = {}
+    async with httpx.AsyncClient(timeout=30) as client:
+        for nom in FICHIERS_CODE:
+            rep = await client.get(DEPOT_BRUT.format(branche=branche, fichier=nom), params={"v": uuid.uuid4().hex[:6]})
+            if rep.status_code != 200:
+                return {"erreur": f"{nom} : GitHub a répondu {rep.status_code}. Rien n'a été changé."}
+            with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+                f.write(rep.text)
+            try:
+                py_compile.compile(f.name, doraise=True)
+            except py_compile.PyCompileError as e:
+                return {"erreur": f"{nom} ne se lit pas ({str(e)[:200]}). Rien n'a été changé."}
+            finally:
+                os.unlink(f.name)
+            nouveaux[nom] = rep.text
+    changes = []
+    for nom, texte in nouveaux.items():
+        chemin = os.path.join(DOSSIER, nom)
+        ancien = open(chemin, encoding="utf-8").read() if os.path.exists(chemin) else None
+        if ancien != texte:
+            with open(chemin + ".nouveau", "w", encoding="utf-8") as f:
+                f.write(texte)
+            os.replace(chemin + ".nouveau", chemin)
+            changes.append(nom)
+    if changes:
+        # Docker relance l'agent tout seul (--restart unless-stopped) avec le nouveau code.
+        threading.Timer(1.5, lambda: os._exit(0)).start()
+    return {"fichiers_mis_a_jour": changes, "redemarrage": bool(changes)}
+
+
 # ---------------------------------------------------------------- Baisse du soir (17h)
 def _boucle_baisse_soir():
     """Tourne en fond sur le serveur : toutes les 30 secondes, regarde s'il est l'heure de la baisse du soir."""

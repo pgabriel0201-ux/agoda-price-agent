@@ -83,6 +83,11 @@ async def appliquer_donnees(donnees, journal):
             return cr
         if not ok:
             journal("Connexion échouée.")
+            try:
+                from lecture_agoda import capturer_page
+                await capturer_page(page)
+            except Exception:
+                pass
             cr.erreur("Connexion à Agoda", quoi="Agoda a refusé la connexion ou le mail de vérification n'est pas arrivé en 60 secondes.",
                       que_faire="Vérifie AGODA_USERNAME, AGODA_PASSWORD et GMAIL_APP_PASSWORD, puis relance.")
             await navigateur.close()

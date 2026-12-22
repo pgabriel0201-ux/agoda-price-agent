@@ -35,6 +35,32 @@ _RESUME_PAGE = r"""
 """
 
 
+async def capturer_page(page, nom="connexion_agoda"):
+    """Photo + texte de la page à un moment donné (ex. connexion ratée), gardés dans logs/ pour comprendre."""
+    import base64
+    os.makedirs(DOSSIER_LOGS, exist_ok=True)
+    infos = {"adresse": page.url[:300], "texte": "", "cadres": []}
+    try:
+        infos["texte"] = re.sub(r"\s+", " ", await page.inner_text("body"))[:3000]
+    except Exception as e:
+        infos["texte"] = f"(illisible : {type(e).__name__})"
+    for cadre in page.frames[1:6]:
+        try:
+            infos["cadres"].append({"adresse": cadre.url[:200], "texte": re.sub(r"\s+", " ", await cadre.inner_text("body"))[:1500]})
+        except Exception:
+            pass
+    try:
+        image = await page.screenshot(type="jpeg", quality=55, full_page=False)
+        with open(os.path.join(DOSSIER_LOGS, nom + ".jpg"), "wb") as f:
+            f.write(image)
+        infos["image_jpeg_base64"] = base64.b64encode(image).decode()
+    except Exception as e:
+        infos["image_erreur"] = f"{type(e).__name__}: {str(e)[:150]}"
+    with open(os.path.join(DOSSIER_LOGS, nom + ".json"), "w", encoding="utf-8") as f:
+        json.dump(infos, f, ensure_ascii=False)
+    return infos
+
+
 async def diagnostic(propriete="NTMK", date_debut=None, date_fin=None, journal=print):
     propriete = (propriete or "NTMK").upper().replace(" ", "_")
     if propriete not in PROPRIETES:
@@ -67,8 +93,12 @@ async def diagnostic(propriete="NTMK", date_debut=None, date_fin=None, journal=p
         try:
             page = await navigateur.new_page()
             journal("Connexion à Agoda…")
-            if not await connexion(page):
-                raise RuntimeError("Connexion à Agoda refusée ou lien de connexion non reçu.")
+            ok = await connexion(page)
+            await page.wait_for_timeout(5000)
+            if not ok or "login" in page.url:
+                capture = await capturer_page(page)
+                journal("Connexion ratée : photo de la page gardée (logs/connexion_agoda.jpg).")
+                return {"connexion": "echec", "capture": capture}
             journal("Connexion réussie. Ouverture du calendrier…")
             await page.wait_for_timeout(4000)
             page.on("response", noter_reponse)
