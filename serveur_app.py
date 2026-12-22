@@ -205,27 +205,32 @@ FICHIERS_CODE = ["serveur_app.py", "application_prix.py", "compte_rendu.py", "ba
 async def mettre_a_jour_agent(branche: str = "app-cherry-blossom") -> dict:
     import py_compile
     import tempfile
-    import httpx
+    import urllib.request
 
     if branche not in ("main", "app-cherry-blossom"):
         return {"erreur": "Branche refusée (main ou app-cherry-blossom seulement)."}
     if _travail_en_cours():
         return {"erreur": "Un travail est en cours sur Agoda : réessaie quand il est fini."}
     nouveaux = {}
-    async with httpx.AsyncClient(timeout=30) as client:
-        for nom in FICHIERS_CODE:
-            rep = await client.get(DEPOT_BRUT.format(branche=branche, fichier=nom), params={"v": uuid.uuid4().hex[:6]})
-            if rep.status_code != 200:
-                return {"erreur": f"{nom} : GitHub a répondu {rep.status_code}. Rien n'a été changé."}
-            with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
-                f.write(rep.text)
-            try:
-                py_compile.compile(f.name, doraise=True)
-            except py_compile.PyCompileError as e:
-                return {"erreur": f"{nom} ne se lit pas ({str(e)[:200]}). Rien n'a été changé."}
-            finally:
-                os.unlink(f.name)
-            nouveaux[nom] = rep.text
+    def telecharger(nom):
+        adresse = DEPOT_BRUT.format(branche=branche, fichier=nom) + "?v=" + uuid.uuid4().hex[:6]
+        with urllib.request.urlopen(adresse, timeout=30) as rep:
+            return rep.read().decode("utf-8")
+
+    for nom in FICHIERS_CODE:
+        try:
+            texte = await asyncio.to_thread(telecharger, nom)
+        except Exception as e:
+            return {"erreur": f"{nom} : téléchargement impossible ({type(e).__name__}: {str(e)[:150]}). Rien n'a été changé."}
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(texte)
+        try:
+            py_compile.compile(f.name, doraise=True)
+        except py_compile.PyCompileError as e:
+            return {"erreur": f"{nom} ne se lit pas ({str(e)[:200]}). Rien n'a été changé."}
+        finally:
+            os.unlink(f.name)
+        nouveaux[nom] = texte
     changes = []
     for nom, texte in nouveaux.items():
         chemin = os.path.join(DOSSIER, nom)
