@@ -110,3 +110,14 @@ Dans Claude : Paramètres → Connecteurs → Ajouter un connecteur personnalis�
 
 `compte_rendu.py` écrit, après chaque changement de prix, ce qui a marché et ce qui a raté (étape, propriété, cause probable, que faire).
 Si une propriété rate, l'agent continue avec les autres. Les comptes rendus sont gardés dans `logs/comptes_rendus.jsonl` et affichés dans l'onglet Prix de l'app.
+
+### Installation automatique sur un VPS (Hostinger, Ubuntu)
+
+Dans le terminal du VPS (hPanel > VPS > Gérer > Web Console), en root :
+
+```
+curl -fsSL https://raw.githubusercontent.com/pgabriel0201-ux/agoda-price-agent/app-cherry-blossom/installer_vps.sh -o installer_vps.sh && bash installer_vps.sh
+```
+
+Le script installe Docker, demande les secrets une seule fois (rangés dans /opt/agent-prix/.env), lance l'agent et Caddy (HTTPS automatique), puis affiche l'adresse à ajouter dans Claude comme connecteur « Agent prix ».
+Pour mettre à jour : `bash /opt/agent-prix/installer_vps.sh`.
