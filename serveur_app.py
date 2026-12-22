@@ -36,6 +36,12 @@ serveur = MCPServer("agent-prix", instructions="Agent qui change les prix Cherry
 TRAVAUX = {}
 VERROU = threading.Lock()
 
+# Sur le serveur, Agoda bloque les connexions : le travail sur Agoda est confié au PC de Gab
+# (poste_agoda.py), qui vient chercher le travail ici. Sur le PC lui-même, on travaille directement.
+AGODA_SUR_POSTE = os.getenv("AGODA_SUR_POSTE", "1" if os.getenv("AGENT_MODE") == "serveur" else "0") == "1"
+POSTE = {"vu": None, "nom": None}
+SILENCE_MAX_PC = 20 * 60  # secondes sans nouvelles du PC pendant un travail = on le considère perdu
+
 
 class _Journal:
     """Remplace print() : stdout est réservé au protocole MCP."""
@@ -83,8 +89,42 @@ def _executer(travail_id, donnees):
     TRAVAUX[travail_id]["etat"] = "erreur" if cr.erreurs else "termine"
 
 
+def _maintenant_iso():
+    return datetime.now().isoformat(timespec="seconds")
+
+
 def _travail_en_cours():
-    return next((i for i, t in TRAVAUX.items() if t["etat"] == "en_cours"), None)
+    for i, t in TRAVAUX.items():
+        if t["etat"] == "en_cours" and t.get("sur_pc") and t.get("vu_pc"):
+            silence = (datetime.now() - datetime.fromisoformat(t["vu_pc"])).total_seconds()
+            if silence > SILENCE_MAX_PC:
+                _ajouter(i, "Le PC ne donne plus de nouvelles depuis 20 minutes : travail abandonné.")
+                _finir_depuis_pc(i, "erreur", {"date": _maintenant_iso(), "resume": "Échec : le PC a cessé de répondre.",
+                                                "reussites": [], "erreurs": [{"heure": datetime.now().strftime("%H:%M:%S"),
+                                                "etape": "PC", "propriete": None, "quoi": "Ton PC a arrêté de répondre pendant le travail (éteint, veille ou internet coupé).",
+                                                "que_faire": "Vérifie sur Agoda ce qui a été changé, puis relance.", "detail_technique": None}]})
+                continue
+        if t["etat"] in ("en_cours", "en_attente_pc"):
+            return i
+    return None
+
+
+def _finir_depuis_pc(travail_id, etat, compte_rendu=None, resultat=None):
+    t = TRAVAUX[travail_id]
+    if compte_rendu:
+        t["compte_rendu"] = compte_rendu
+        try:
+            from compte_rendu import DOSSIER_LOGS
+            import json as _json
+            os.makedirs(DOSSIER_LOGS, exist_ok=True)
+            with open(os.path.join(DOSSIER_LOGS, "comptes_rendus.jsonl"), "a", encoding="utf-8") as f:
+                f.write(_json.dumps(compte_rendu, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+    if resultat is not None:
+        t["resultat"] = resultat
+    t["etat"] = etat
+    t["fin"] = _maintenant_iso()
 
 
 @serveur.tool(description="Analyse un message de prix (même format que sur Telegram) et renvoie le JSON à vérifier. Ne modifie rien sur Agoda.")
@@ -98,21 +138,32 @@ async def analyser_prix(message: str) -> dict:
     return {"donnees": donnees, "noms_inconnus": inconnus}
 
 
-def _lancer(donnees, origine):
-    """Démarre un changement de prix dans un fil à part. Un seul à la fois.
+def _lancer(donnees, origine, type_="prix", params=None, expire=None):
+    """Démarre un travail Agoda (un seul à la fois). Renvoie (travail_id, deja_en_cours).
 
-    Renvoie (travail_id, deja_en_cours).
+    Sur le serveur, le travail est mis en attente pour le PC (poste_agoda.py) ; sinon il démarre tout de suite.
+    expire : après cette heure (texte ISO), le PC ne le fait plus (ex. baisse du soir d'un jour passé).
     """
     with VERROU:
         en_cours = _travail_en_cours()
         if en_cours:
             return en_cours, True
         travail_id = uuid.uuid4().hex[:10]
-        TRAVAUX[travail_id] = {"etat": "en_cours", "origine": origine, "journal": [], "details": [],
-                               "debut": datetime.now().isoformat(timespec="seconds")}
+        TRAVAUX[travail_id] = {"etat": "en_attente_pc" if AGODA_SUR_POSTE else "en_cours", "origine": origine, "type": type_,
+                               "donnees": copy.deepcopy(donnees), "params": params or {}, "expire": expire,
+                               "sur_pc": AGODA_SUR_POSTE, "journal": [], "details": [], "debut": _maintenant_iso()}
     _ajouter(travail_id, f"Demande reçue ({origine}).")
-    threading.Thread(target=_executer, args=(travail_id, copy.deepcopy(donnees)), daemon=True).start()
+    if AGODA_SUR_POSTE:
+        _ajouter(travail_id, "En attente de ton PC (le poste Agoda doit être allumé)." if not _pc_actif() else "Ton PC va s'en charger.")
+    elif type_ == "diagnostic":
+        threading.Thread(target=_executer_diagnostic, args=(travail_id, params.get("propriete"), params.get("date_debut"), params.get("date_fin")), daemon=True).start()
+    else:
+        threading.Thread(target=_executer, args=(travail_id, copy.deepcopy(donnees)), daemon=True).start()
     return travail_id, False
+
+
+def _pc_actif():
+    return bool(POSTE["vu"]) and (datetime.now() - datetime.fromisoformat(POSTE["vu"])).total_seconds() < 90
 
 
 @serveur.tool(description="Lance la mise à jour des prix sur Agoda avec un JSON renvoyé par analyser_prix. À appeler seulement après la confirmation de l'utilisateur.")
@@ -127,7 +178,7 @@ async def etat_changement_prix(travail_id: str) -> dict:
     t = TRAVAUX.get(travail_id)
     if t is None:
         return {"etat": "inconnu", "journal": ["Ce travail n'existe pas (l'agent a peut-être redémarré)."], "details": []}
-    return {"etat": t["etat"], "journal": t["journal"][-50:], "details": t["details"][-15:], "debut": t["debut"], "fin": t.get("fin"),
+    return {"etat": t["etat"], "pc_actif": _pc_actif(), "journal": t["journal"][-50:], "details": t["details"][-15:], "debut": t["debut"], "fin": t.get("fin"),
             "compte_rendu": t.get("compte_rendu"), "resultat": t.get("resultat")}
 
 
@@ -171,16 +222,9 @@ def _executer_diagnostic(travail_id, propriete, date_debut, date_fin):
 @serveur.tool(description="Diagnostic en lecture seule : ouvre le calendrier Agoda d'une propriété (NTMK, CALMETTE, BV_84, BV_242) et note comment la page est construite, pour préparer l'affichage des prix dans l'app. Ne modifie rien sur Agoda. Suivre avec etat_changement_prix(travail_id) : le résultat est dans « resultat ».")
 async def diagnostic_calendrier_agoda(propriete: str = "NTMK", date_debut: str | None = None, date_fin: str | None = None) -> dict:
     sys.stdout = JOURNAL
-    with VERROU:
-        en_cours = _travail_en_cours()
-        if en_cours:
-            return {"travail_id": en_cours, "deja_en_cours": True}
-        travail_id = uuid.uuid4().hex[:10]
-        TRAVAUX[travail_id] = {"etat": "en_cours", "origine": "diagnostic", "journal": [], "details": [],
-                               "debut": datetime.now().isoformat(timespec="seconds")}
-    _ajouter(travail_id, f"Diagnostic du calendrier {propriete}.")
-    threading.Thread(target=_executer_diagnostic, args=(travail_id, propriete, date_debut, date_fin), daemon=True).start()
-    return {"travail_id": travail_id, "deja_en_cours": False}
+    travail_id, deja = _lancer(None, f"diagnostic {propriete}", type_="diagnostic",
+                               params={"propriete": propriete, "date_debut": date_debut, "date_fin": date_fin})
+    return {"travail_id": travail_id, "deja_en_cours": deja}
 
 
 @serveur.tool(description="Dernière photo et texte de la page Agoda gardés quand la connexion a raté (pour comprendre pourquoi). Lecture seule.")
@@ -246,6 +290,52 @@ async def mettre_a_jour_agent(branche: str = "app-cherry-blossom") -> dict:
     return {"fichiers_mis_a_jour": changes, "redemarrage": bool(changes)}
 
 
+# ---------------------------------------------------------------- Poste Agoda (le PC de Gab)
+@serveur.tool(description="Réservé au poste Agoda (le PC) : prend le prochain travail Agoda en attente. Renvoie travail=null s'il n'y a rien.")
+async def poste_prendre_travail(poste: str = "PC") -> dict:
+    POSTE["vu"], POSTE["nom"] = _maintenant_iso(), poste
+    with VERROU:
+        for i, t in TRAVAUX.items():
+            if t["etat"] != "en_attente_pc":
+                continue
+            if t.get("expire") and datetime.now().astimezone() > datetime.fromisoformat(t["expire"]):
+                _ajouter(i, "Trop tard : le PC n'était pas allumé à temps, ce travail est annulé.")
+                _finir_depuis_pc(i, "expire")
+                continue
+            t["etat"], t["vu_pc"] = "en_cours", _maintenant_iso()
+            _ajouter(i, f"Pris en charge par ton PC ({poste}).")
+            return {"travail": {"id": i, "type": t.get("type", "prix"), "donnees": t.get("donnees"), "params": t.get("params") or {}}}
+    return {"travail": None}
+
+
+@serveur.tool(description="Réservé au poste Agoda : envoie les étapes d'un travail en cours.")
+async def poste_journal(travail_id: str, lignes: list[str] | None = None, details: list[str] | None = None) -> dict:
+    t = TRAVAUX.get(travail_id)
+    POSTE["vu"] = _maintenant_iso()
+    if t is None:
+        return {"ok": False, "annule": True}
+    t["vu_pc"] = _maintenant_iso()
+    t["journal"].extend(str(l)[:500] for l in (lignes or []))
+    t["details"].extend(str(l)[:500] for l in (details or []))
+    del t["details"][:-200]
+    return {"ok": True, "annule": t["etat"] != "en_cours"}
+
+
+@serveur.tool(description="Réservé au poste Agoda : termine un travail (etat termine ou erreur) avec son compte rendu ou son résultat.")
+async def poste_terminer(travail_id: str, etat: str, compte_rendu: dict | None = None, resultat: dict | None = None) -> dict:
+    POSTE["vu"] = _maintenant_iso()
+    if travail_id not in TRAVAUX:
+        return {"ok": False}
+    _finir_depuis_pc(travail_id, "erreur" if etat == "erreur" else "termine", compte_rendu, resultat)
+    return {"ok": True}
+
+
+@serveur.tool(description="Dit si le poste Agoda (le PC) est allumé et quand il a donné des nouvelles pour la dernière fois.")
+async def etat_poste() -> dict:
+    return {"agoda_sur_pc": AGODA_SUR_POSTE, "pc_actif": _pc_actif(), "vu": POSTE["vu"], "nom": POSTE["nom"],
+            "travail_en_attente": next((i for i, t in TRAVAUX.items() if t["etat"] == "en_attente_pc"), None)}
+
+
 # ---------------------------------------------------------------- Baisse du soir (17h)
 def _boucle_baisse_soir():
     """Tourne en fond sur le serveur : toutes les 30 secondes, regarde s'il est l'heure de la baisse du soir."""
@@ -259,13 +349,16 @@ def _boucle_baisse_soir():
             if oui:
                 instant = baisse_soir.maintenant()
                 jour = instant.strftime("%Y-%m-%d")
-                travail_id, deja = _lancer(baisse_soir.donnees_du_jour(reglages, instant), f"baisse du soir {reglages['prix']} VND")
+                fin_du_jour = instant.replace(hour=baisse_soir.HEURE_LIMITE, minute=0, second=0, microsecond=0).isoformat()
+                travail_id, deja = _lancer(baisse_soir.donnees_du_jour(reglages, instant), f"baisse du soir {reglages['prix']} VND",
+                                           expire=fin_du_jour)
                 # Si un autre changement est déjà en cours (lancé depuis l'app), on réessaie au prochain tour.
                 if not deja:
                     essais = (reglages["historique"].get(jour) or {}).get("essais", 0) + 1
                     baisse_soir.noter(jour, essais=essais, dernier_essai=instant.isoformat(timespec="seconds"),
                                       resultat="en_cours", travail_id=travail_id, prix=reglages["prix"])
-                    while TRAVAUX[travail_id]["etat"] == "en_cours":
+                    while TRAVAUX[travail_id]["etat"] in ("en_cours", "en_attente_pc"):
+                        _travail_en_cours()  # repère un PC qui ne répond plus
                         time.sleep(5)
                     t = TRAVAUX[travail_id]
                     baisse_soir.noter(jour, resultat=t["etat"], fin=t.get("fin"))
