@@ -128,7 +128,7 @@ async def etat_changement_prix(travail_id: str) -> dict:
     if t is None:
         return {"etat": "inconnu", "journal": ["Ce travail n'existe pas (l'agent a peut-être redémarré)."], "details": []}
     return {"etat": t["etat"], "journal": t["journal"][-50:], "details": t["details"][-15:], "debut": t["debut"], "fin": t.get("fin"),
-            "compte_rendu": t.get("compte_rendu")}
+            "compte_rendu": t.get("compte_rendu"), "resultat": t.get("resultat")}
 
 
 @serveur.tool(description="Renvoie les derniers comptes rendus des changements de prix (réussites, erreurs expliquées, que faire).")
@@ -136,6 +136,51 @@ async def comptes_rendus_recents(nombre: int = 10) -> dict:
     from compte_rendu import derniers
 
     return {"comptes_rendus": derniers(max(1, min(nombre, 50)))}
+
+
+# ---------------------------------------------------------------- Mails de réservation (pour l'import de l'app)
+@serveur.tool(description="Lit les mails de réservation récents (Airbnb, Booking, Agoda, Expedia, Trip.com, Traveloka) dans la boîte Gmail de Cherry Blossom. Lecture seule. Renvoie un mail par fil : id (identifiant Gmail du fil), subject, sender, date, text.")
+async def mails_reservations(jours: int = 21) -> dict:
+    from mails_reservation import chercher
+
+    try:
+        fils = await asyncio.to_thread(chercher, jours)
+    except Exception as e:
+        from compte_rendu import expliquer
+        quoi, que_faire = expliquer(e, "Lecture de Gmail")
+        return {"erreur": quoi, "que_faire": que_faire, "threads": []}
+    return {"threads": fils}
+
+
+# ---------------------------------------------------------------- Diagnostic du calendrier Agoda (lecture seule)
+def _executer_diagnostic(travail_id, propriete, date_debut, date_fin):
+    from lecture_agoda import diagnostic
+
+    JOURNAL.travail = travail_id
+    t = TRAVAUX[travail_id]
+    try:
+        t["resultat"] = asyncio.run(diagnostic(propriete, date_debut, date_fin, lambda texte: _ajouter(travail_id, texte)))
+        t["etat"] = "termine"
+    except Exception as e:
+        _ajouter(travail_id, f"Erreur : {type(e).__name__} : {str(e)[:300]}")
+        t["details"].append(traceback.format_exc()[-1500:])
+        t["etat"] = "erreur"
+    t["fin"] = datetime.now().isoformat(timespec="seconds")
+
+
+@serveur.tool(description="Diagnostic en lecture seule : ouvre le calendrier Agoda d'une propriété (NTMK, CALMETTE, BV_84, BV_242) et note comment la page est construite, pour préparer l'affichage des prix dans l'app. Ne modifie rien sur Agoda. Suivre avec etat_changement_prix(travail_id) : le résultat est dans « resultat ».")
+async def diagnostic_calendrier_agoda(propriete: str = "NTMK", date_debut: str | None = None, date_fin: str | None = None) -> dict:
+    sys.stdout = JOURNAL
+    with VERROU:
+        en_cours = _travail_en_cours()
+        if en_cours:
+            return {"travail_id": en_cours, "deja_en_cours": True}
+        travail_id = uuid.uuid4().hex[:10]
+        TRAVAUX[travail_id] = {"etat": "en_cours", "origine": "diagnostic", "journal": [], "details": [],
+                               "debut": datetime.now().isoformat(timespec="seconds")}
+    _ajouter(travail_id, f"Diagnostic du calendrier {propriete}.")
+    threading.Thread(target=_executer_diagnostic, args=(travail_id, propriete, date_debut, date_fin), daemon=True).start()
+    return {"travail_id": travail_id, "deja_en_cours": False}
 
 
 # ---------------------------------------------------------------- Baisse du soir (17h)
