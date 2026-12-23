@@ -18,7 +18,12 @@ def expliquer(erreur, etape):
     nom = type(erreur).__name__
     texte = str(erreur)
     # Le nom de l'étape dit sur quel site on était (« Trip.com · 30/12 · … » ou une étape Agoda).
-    site, fichier = ("Trip.com", "trip_updater.py") if "Trip" in str(etape) else ("Agoda", "agoda_updater.py")
+    if "Trip" in str(etape):
+        site, fichier = "Trip.com", "trip_updater.py"
+    elif "Expedia" in str(etape):
+        site, fichier = "Expedia", "expedia_updater.py"
+    else:
+        site, fichier = "Agoda", "agoda_updater.py"
     if nom == "TimeoutError" or "Timeout" in texte:
         return (f"{site} n'a pas affiché à temps l'élément que l'agent attendait.",
                 f"Souvent une fenêtre pop-up qui cache la page, une page lente, ou {site} qui a changé un bouton. "

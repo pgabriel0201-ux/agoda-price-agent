@@ -41,7 +41,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte avant ou après,
   ]
 }}
 
-Pour "plateformes" (les sites où changer les prix) : si le message ne cite aucun site, mets TOUS les sites : ["agoda", "trip"]. Si le message cite seulement Agoda, mets ["agoda"]. S'il cite seulement Trip (« Trip », « Trip.com », « Ctrip »), mets ["trip"]. S'il cite les deux, mets ["agoda", "trip"].
+Pour "plateformes" (les sites où changer les prix) : si le message ne cite aucun site, mets ["agoda", "trip"]. Sinon mets seulement les sites cités, parmi : "agoda" (Agoda), "trip" (« Trip », « Trip.com », « Ctrip »), "expedia" (« Expedia », « Expedia.com »). Exemples : « Agoda : … » → ["agoda"] ; « Trip + Expedia : … » → ["trip", "expedia"].
 
 Le message peut donner UNE seule plage de dates ou PLUSIEURS plages, chacune avec ses propres prix (souvent une plage par ligne). Fais une entrée dans "periodes" par plage de dates, dans l'ordre du message. Toutes les règles ci-dessous s'appliquent à chaque période.
 Exemples de plages :
@@ -103,7 +103,7 @@ def normaliser(donnees, aujourd_hui=None):
   """
   aujourd_hui = aujourd_hui or date.today()
   # Aucun site écrit dans le message = tous les sites.
-  plateformes = [p for p in (donnees.get("plateformes") or ["agoda", "trip"]) if p in ("agoda", "trip")] or ["agoda", "trip"]
+  plateformes = [p for p in (donnees.get("plateformes") or ["agoda", "trip"]) if p in ("agoda", "trip", "expedia")] or ["agoda", "trip"]
   if "periodes" not in donnees:
     donnees = {"periodes": [{
       "date_debut": donnees.get("date_debut"),

@@ -14,10 +14,10 @@ import os
 import sys
 from datetime import date
 
-# Sur ton PC, le code de chaque site est rangé dans un sous-dossier (« Agoda », « Trip.com »).
+# Sur ton PC, le code de chaque site est rangé dans un sous-dossier (« Agoda », « Trip.com », « Expedia »).
 # On les ajoute au chemin de Python pour qu'il les trouve (sur le serveur, tout est dans le même dossier).
 _ICI = os.path.dirname(os.path.abspath(__file__))
-for _sous_dossier in ("Agoda", "Trip.com"):
+for _sous_dossier in ("Agoda", "Trip.com", "Expedia"):
     if os.path.isdir(os.path.join(_ICI, _sous_dossier)) and os.path.join(_ICI, _sous_dossier) not in sys.path:
         sys.path.insert(0, os.path.join(_ICI, _sous_dossier))
 
@@ -94,13 +94,15 @@ def preparer(donnees):
     return problemes
 
 
-NOMS_PLATEFORMES = {"agoda": "Agoda", "trip": "Trip.com"}
+NOMS_PLATEFORMES = {"agoda": "Agoda", "trip": "Trip.com", "expedia": "Expedia"}
+# Sites utilisés quand le message n'en cite aucun.
+PLATEFORMES_PAR_DEFAUT = ["agoda", "trip"]
 
 
 def plateformes(donnees):
-    """Sur quels sites changer les prix. Si rien n'est précisé : tous les sites."""
-    liste = [p for p in (donnees.get("plateformes") or list(NOMS_PLATEFORMES)) if p in NOMS_PLATEFORMES]
-    return liste or list(NOMS_PLATEFORMES)
+    """Sur quels sites changer les prix. Si rien n'est précisé : les sites par défaut."""
+    liste = [p for p in (donnees.get("plateformes") or PLATEFORMES_PAR_DEFAUT) if p in NOMS_PLATEFORMES]
+    return liste or list(PLATEFORMES_PAR_DEFAUT)
 
 
 def etapes(donnees):
@@ -166,8 +168,10 @@ async def appliquer_donnees(donnees, journal):
             numeros = (deja, len(a_faire))
             if plateforme == "agoda":
                 await _faire_agoda(p, les_etapes, cr, journal, numeros)
-            else:
+            elif plateforme == "trip":
                 await _faire_trip(p, les_etapes, cr, journal, numeros)
+            elif plateforme == "expedia":
+                await _faire_expedia(p, les_etapes, cr, journal, numeros)
             deja += len(les_etapes)
     journal(cr.resume())
     return cr
@@ -260,6 +264,42 @@ async def _faire_trip(p, les_etapes, cr, journal, numeros=(0, None)):
 
     async def appliquer(sorte, nom, debut, fin, prix, jours):
         await appliquer_prix_trip(page, nom, debut, fin, prix, jours, maison=(sorte == "maison"), journal=journal)
+
+    await _faire_les_etapes(page, les_etapes, cr, journal, appliquer, numeros)
+    await contexte.close()
+
+
+async def _faire_expedia(p, les_etapes, cr, journal, numeros=(0, None)):
+    from expedia_updater import connexion_expedia, appliquer_prix_expedia, DOSSIER_PROFIL, PROPRIETES_EXPEDIA
+
+    etape = "Ouverture du navigateur (Expedia)"
+    try:
+        os.makedirs(DOSSIER_PROFIL, exist_ok=True)
+        # Profil gardé sur le disque : la connexion Expedia reste d'une fois sur l'autre.
+        contexte = await p.chromium.launch_persistent_context(DOSSIER_PROFIL, headless=os.getenv("NAVIGATEUR_SANS_ECRAN") == "1",
+                                                               viewport={"width": 1366, "height": 850})
+        page = contexte.pages[0] if contexte.pages else await contexte.new_page()
+        etape = "Connexion à Expedia"
+        ok = await connexion_expedia(page, journal)
+    except Exception as e:
+        journal(f"Erreur : {etape}.")
+        cr.erreur(etape, e)
+        return
+    if not ok:
+        try:
+            from lecture_agoda import capturer_page
+            await capturer_page(page, "connexion_expedia")
+        except Exception:
+            pass
+        cr.erreur("Connexion à Expedia", quoi="La connexion à Expedia Partner Central n'a pas abouti en 5 minutes.",
+                  que_faire="Relance et connecte-toi toi-même dans la fenêtre Expedia quand elle s'ouvre.")
+        await contexte.close()
+        return
+
+    async def appliquer(sorte, nom, debut, fin, prix, jours):
+        if nom not in PROPRIETES_EXPEDIA:
+            raise KeyError(nom)
+        await appliquer_prix_expedia(page, nom, debut, fin, prix, jours, maison=(sorte == "maison"), journal=journal)
 
     await _faire_les_etapes(page, les_etapes, cr, journal, appliquer, numeros)
     await contexte.close()
