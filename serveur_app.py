@@ -387,12 +387,12 @@ def _etat_baisse_soir():
     }
 
 
-@serveur.tool(description="État de la baisse du soir : chaque jour à l'heure choisie (17:00 par défaut, heure du Vietnam), le prix des chambres de la nuit même passe au prix choisi sur Agoda, sauf les dates exclues.")
+@serveur.tool(description="État de la baisse du soir : chaque jour à l'heure choisie (17:00 par défaut, heure du Vietnam), le prix des chambres de la nuit même passe au prix choisi sur Agoda et Trip.com, sauf les dates exclues.")
 async def baisse_soir_etat() -> dict:
     return _etat_baisse_soir()
 
 
-@serveur.tool(description="Change la baisse du soir. Tous les champs sont facultatifs : actif (true/false), prix (VND, le montant tapé sur Agoda), heure (HH:MM, heure du Vietnam), ajouter_dates_exclues / retirer_dates_exclues (listes de dates AAAA-MM-JJ où la baisse ne s'applique pas).")
+@serveur.tool(description="Change la baisse du soir. Tous les champs sont facultatifs : actif (true/false), prix (VND, le montant tapé sur Agoda et Trip.com), heure (HH:MM, heure du Vietnam), ajouter_dates_exclues / retirer_dates_exclues (listes de dates AAAA-MM-JJ où la baisse ne s'applique pas).")
 async def baisse_soir_regler(actif: bool | None = None, prix: int | None = None, heure: str | None = None,
                              ajouter_dates_exclues: list[str] | None = None, retirer_dates_exclues: list[str] | None = None) -> dict:
     import baisse_soir

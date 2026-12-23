@@ -5,7 +5,7 @@ Les réglages sont gardés dans reglages/baisse_soir.json, pour survivre aux red
 On les change depuis l'app (outil baisse_soir_regler) : activer/désactiver, prix, heure,
 ajouter ou retirer des dates exclues.
 
-Ce fichier ne parle pas à Agoda : il dit seulement QUAND agir et QUOI envoyer.
+Ce fichier ne parle ni à Agoda ni à Trip.com : il dit seulement QUAND agir et QUOI envoyer.
 C'est serveur_app.py qui lance le vrai changement avec application_prix.py.
 """
 import json
@@ -31,6 +31,7 @@ PAR_DEFAUT = {
     "heure": "17:00",
     "prix": 748750,  # 599000 net après les 20 % de commission Agoda (choisi par Gab le 22/12/2026)
     "proprietes": ["NTMK", "CALMETTE", "BV_84", "BV_242"],
+    "plateformes": ["agoda", "trip"],  # Gab, 23/12/2026 : la baisse s'applique aussi sur Trip.com (même prix)
     "dates_exclues": ["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"],
     "historique": {},  # "2026-12-22": {"essais": 1, "dernier_essai": "...", "resultat": "termine"}
 }
@@ -133,7 +134,7 @@ def donnees_du_jour(reglages, instant=None):
     jour = (instant or maintenant()).strftime("%Y-%m-%d")
     prix = reglages["prix"]
     return {
-        "plateformes": ["agoda"],  # la baisse du soir ne concerne qu'Agoda (pour l'instant)
+        "plateformes": list(reglages.get("plateformes") or ["agoda", "trip"]),
         "date_debut": jour,
         "date_fin": jour,
         "blocs": [{"proprietes": list(reglages["proprietes"]), "semaine": {"prix": prix}, "weekend": {"prix": prix}}],
