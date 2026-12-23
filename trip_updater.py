@@ -177,21 +177,23 @@ async def choisir_etablissement(page, hotel_id):
     """Choisit l'établissement dans le menu en haut de la page (la page se recharge)."""
     await page.goto(URL_CALENDRIER)
     await page.wait_for_load_state("domcontentloaded")
-    await asyncio.sleep(3)
+    await page.locator("button", has_text="Bulk Edit").first.wait_for(timeout=30000)
     carte = page.locator(f'[he-click="trip_multi-stores-change-hotel-{hotel_id}"]')
-    if await carte.count() == 0:
-        # ouvrir le menu des établissements (en haut, à côté du logo)
-        await page.locator(".he-micro-hotel-select, [class*=hotel-select], [class*=store-select]").first.click(timeout=5000)
-        await asyncio.sleep(1)
-    for _ in range(10):  # la liste défile : on la fait descendre jusqu'à trouver la carte
+    # Ouvrir le menu des établissements (en haut, à côté du logo Trip eBooking)
+    await page.locator(".he-micro-selected .he-micro-trip-ui-select-selector").first.click(timeout=15000)
+    await asyncio.sleep(1.5)
+    for _ in range(12):  # la liste défile : on la fait descendre jusqu'à trouver la carte
         if await carte.count() > 0:
             break
-        await page.mouse.wheel(0, 300)
+        await page.evaluate("""() => { for (const e of document.querySelectorAll('[class*=virtual-scroll]')) e.scrollTop += 200; }""")
         await asyncio.sleep(0.5)
+    if await carte.count() == 0:
+        raise RuntimeError(f"Établissement {hotel_id} introuvable dans le menu Trip.com.")
     await carte.first.evaluate("e => e.click()")
+    await asyncio.sleep(5)
     await page.wait_for_load_state("domcontentloaded")
-    await asyncio.sleep(4)
     await page.locator("button", has_text="Bulk Edit").first.wait_for(timeout=30000)
+    await asyncio.sleep(2)
 
 
 # ------------------------------------------------------------------ dates du tiroir « Bulk Edit »

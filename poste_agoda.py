@@ -1,4 +1,4 @@
-"""Poste Agoda : tourne sur le PC de Gab et fait le travail sur Agoda à la place du serveur.
+"""Poste prix : tourne sur le PC de Gab et fait le travail sur Agoda et Trip.com à la place du serveur.
 
 Pourquoi ? Agoda bloque les connexions qui viennent d'un serveur. Depuis ton PC (ta connexion
 internet de la maison), ton agent marchait déjà. Donc :
@@ -127,7 +127,7 @@ def faire_travail(serveur, travail):
 
 def main():
     serveur = Serveur(adresse_agent())
-    print(f"Poste Agoda démarré sur {NOM_POSTE}. Je regarde s'il y a du travail toutes les {ATTENTE} secondes.")
+    print(f"Poste prix (Agoda + Trip.com) démarré sur {NOM_POSTE}. Je regarde s'il y a du travail toutes les {ATTENTE} secondes.")
     print("Laisse cette fenêtre ouverte (tu peux la réduire). Pour arrêter : ferme-la.")
     dernier_message = 0
     while True:

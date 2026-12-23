@@ -17,18 +17,20 @@ def expliquer(erreur, etape):
     """Transforme une erreur Python en explication compréhensible."""
     nom = type(erreur).__name__
     texte = str(erreur)
+    # Le nom de l'étape dit sur quel site on était (« Trip.com · 30/12 · … » ou une étape Agoda).
+    site, fichier = ("Trip.com", "trip_updater.py") if "Trip" in str(etape) else ("Agoda", "agoda_updater.py")
     if nom == "TimeoutError" or "Timeout" in texte:
-        return ("Agoda n'a pas affiché à temps l'élément que l'agent attendait.",
-                "Souvent une fenêtre pop-up qui cache la page, une page lente, ou Agoda qui a changé un bouton. "
-                "Relance une fois. Si l'erreur revient au même endroit, le sélecteur de ce bouton est à mettre à jour dans agoda_updater.py.")
+        return (f"{site} n'a pas affiché à temps l'élément que l'agent attendait.",
+                f"Souvent une fenêtre pop-up qui cache la page, une page lente, ou {site} qui a changé un bouton. "
+                f"Relance une fois. Si l'erreur revient au même endroit, le sélecteur de ce bouton est à mettre à jour dans {fichier}.")
     if nom == "KeyError":
-        return (f"Le nom {texte} n'existe pas dans la liste PROPRIETES de agoda_updater.py.",
+        return (f"Le nom {texte} n'existe pas dans la liste des propriétés de {fichier}.",
                 "Vérifie l'orthographe dans ton message, ou ajoute ce nom dans PROPRIETES.")
     if "imap" in type(erreur).__module__ or "AUTHENTICATIONFAILED" in texte:
-        return ("L'agent n'a pas pu lire Gmail pour récupérer le lien de connexion Agoda.",
+        return (f"L'agent n'a pas pu lire Gmail pour récupérer le code ou le lien de connexion {site}.",
                 "Vérifie GMAIL_APP_PASSWORD (mot de passe d'application Google) dans les réglages de l'agent.")
     if "net::" in texte or "ERR_" in texte:
-        return ("La page Agoda ne s'est pas chargée (problème de réseau).",
+        return (f"La page {site} ne s'est pas chargée (problème de réseau).",
                 "Vérifie la connexion internet du serveur ou du PC, puis relance.")
     if "Executable doesn't exist" in texte:
         return ("Le navigateur Chromium de Playwright n'est pas installé.",
