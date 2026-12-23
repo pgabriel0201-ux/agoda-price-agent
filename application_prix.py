@@ -11,7 +11,15 @@ Plusieurs plages de dates : le message peut donner une liste "periodes"
 le compte rendu dit jusqu'où il est allé.
 """
 import os
+import sys
 from datetime import date
+
+# Sur ton PC, le code de chaque site est rangé dans un sous-dossier (« Agoda », « Trip.com »).
+# On les ajoute au chemin de Python pour qu'il les trouve (sur le serveur, tout est dans le même dossier).
+_ICI = os.path.dirname(os.path.abspath(__file__))
+for _sous_dossier in ("Agoda", "Trip.com"):
+    if os.path.isdir(os.path.join(_ICI, _sous_dossier)) and os.path.join(_ICI, _sous_dossier) not in sys.path:
+        sys.path.insert(0, os.path.join(_ICI, _sous_dossier))
 
 from playwright.async_api import async_playwright
 from agoda_updater import connexion, _delai_humain, appliquer_prix_toutes_chambres, appliquer_prix_maisons, PROPRIETES
@@ -90,9 +98,9 @@ NOMS_PLATEFORMES = {"agoda": "Agoda", "trip": "Trip.com"}
 
 
 def plateformes(donnees):
-    """Sur quels sites changer les prix. Par défaut : Agoda seulement (comme avant)."""
-    liste = [p for p in (donnees.get("plateformes") or ["agoda"]) if p in NOMS_PLATEFORMES]
-    return liste or ["agoda"]
+    """Sur quels sites changer les prix. Si rien n'est précisé : tous les sites."""
+    liste = [p for p in (donnees.get("plateformes") or list(NOMS_PLATEFORMES)) if p in NOMS_PLATEFORMES]
+    return liste or list(NOMS_PLATEFORMES)
 
 
 def etapes(donnees):

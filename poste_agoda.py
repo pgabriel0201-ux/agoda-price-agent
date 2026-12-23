@@ -99,6 +99,7 @@ def faire_travail(serveur, travail):
             pass  # le compte rendu final repartira de toute façon
 
     if type_ == "diagnostic":
+        import application_prix  # noqa: F401 (ajoute les sous-dossiers Agoda / Trip.com au chemin)
         from lecture_agoda import diagnostic
         p = travail.get("params") or {}
         try:

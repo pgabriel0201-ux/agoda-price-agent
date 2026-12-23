@@ -133,6 +133,7 @@ def donnees_du_jour(reglages, instant=None):
     jour = (instant or maintenant()).strftime("%Y-%m-%d")
     prix = reglages["prix"]
     return {
+        "plateformes": ["agoda"],  # la baisse du soir ne concerne qu'Agoda (pour l'instant)
         "date_debut": jour,
         "date_fin": jour,
         "blocs": [{"proprietes": list(reglages["proprietes"]), "semaine": {"prix": prix}, "weekend": {"prix": prix}}],

@@ -149,7 +149,8 @@ et Telegram envoie le même résumé.
 ## Trip.com
 
 Écris le site dans ton message : « Trip : 24-29/12 : 1 666 000 / chambre » (Trip.com seulement)
-ou « Agoda + Trip : … » (les deux). Sans site écrit, l'agent change seulement Agoda, comme avant.
+ou « Agoda : … » (Agoda seulement). Sans site écrit, l'agent change TOUS les sites (Agoda et Trip.com).
+La baisse du soir (17h) ne touche qu'Agoda.
 
 Sur Trip.com eBooking, l'agent choisit chaque établissement en haut de la page, puis pour chaque
 type de chambre utilise « Bulk Edit » (dates, jours, Rate, Save Changes).

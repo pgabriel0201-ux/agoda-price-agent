@@ -29,8 +29,17 @@ GMAIL_APP_PASSWORD = os.getenv("GMAIL_APP_PASSWORD")
 TRIP_EMAIL = os.getenv("TRIP_EMAIL") or GMAIL_ADRESSE  # l'adresse du compte Trip.com
 
 # Dossier où le navigateur garde la connexion Trip.com (sur ton PC, à côté de .env).
-DOSSIER_PROFIL = os.getenv("DOSSIER_PROFIL_TRIP") or os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "profil_trip")
+def _dossier_principal():
+    """Remonte depuis ce fichier jusqu'au dossier qui contient .env (le dossier principal sur ton PC)."""
+    dossier = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(4):
+        if os.path.exists(os.path.join(dossier, ".env")):
+            return dossier
+        dossier = os.path.dirname(dossier)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+DOSSIER_PROFIL = os.getenv("DOSSIER_PROFIL_TRIP") or os.path.join(_dossier_principal(), "profil_trip")
 
 URL_ACCUEIL = "https://ebooking.trip.com/home/oversea"
 URL_CALENDRIER = "https://ebooking.trip.com/calendar/rateplan"
