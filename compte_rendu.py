@@ -41,11 +41,30 @@ class CompteRendu:
         self.debut = datetime.now()
         self.reussites = []
         self.erreurs = []
+        self.prevu = []      # toutes les étapes prévues, dans l'ordre
+        self.faites = set()  # étapes terminées (réussies ou en erreur)
+        self.ratees = set()  # étapes en erreur
 
-    def reussite(self, texte):
+    def prevoir(self, etapes):
+        """Note la liste des étapes prévues, pour savoir ensuite jusqu'où l'agent est allé."""
+        self.prevu = list(etapes)
+
+    def reussite(self, texte, etape_prevue=None):
         self.reussites.append(texte)
+        if etape_prevue:
+            self.faites.add(etape_prevue)
 
-    def erreur(self, etape, erreur=None, quoi=None, que_faire=None, propriete=None):
+    def non_faites(self):
+        """Étapes prévues que l'agent n'a pas atteintes (arrêt en cours de route)."""
+        return [e for e in self.prevu if e not in self.faites]
+
+    def derniere_reussite(self):
+        return self.reussites[-1] if self.reussites else None
+
+    def erreur(self, etape, erreur=None, quoi=None, que_faire=None, propriete=None, etape_prevue=None):
+        if etape_prevue:
+            self.faites.add(etape_prevue)
+            self.ratees.add(etape_prevue)
         if erreur is not None:
             q, f = expliquer(erreur, etape)
             quoi, que_faire = quoi or q, que_faire or f
@@ -59,11 +78,12 @@ class CompteRendu:
         })
 
     def resume(self):
-        if not self.erreurs:
-            return f"Tout s'est bien passé ({len(self.reussites)} étape(s) réussie(s))."
+        total = f" sur {len(self.prevu)}" if self.prevu else ""
+        if not self.erreurs and not self.non_faites():
+            return f"Tout s'est bien passé ({len(self.reussites)} étape(s) réussie(s){total})."
         if not self.reussites:
             return f"Échec : {len(self.erreurs)} erreur(s), rien n'a été modifié."
-        return f"Terminé avec {len(self.erreurs)} erreur(s) : {len(self.reussites)} étape(s) réussie(s), voir le détail."
+        return f"Terminé avec {len(self.erreurs)} erreur(s) : {len(self.reussites)} étape(s) réussie(s){total}, voir le détail."
 
     def en_dict(self):
         return {
@@ -71,6 +91,11 @@ class CompteRendu:
             "resume": self.resume(),
             "reussites": self.reussites,
             "erreurs": self.erreurs,
+            "derniere_reussite": self.derniere_reussite(),
+            "non_faites": self.non_faites(),
+            # chaque étape prévue avec son état : "fait", "erreur" ou "pas_fait"
+            "etapes": [{"texte": e, "etat": "erreur" if e in self.ratees else "fait" if e in self.faites else "pas_fait"}
+                       for e in self.prevu],
         }
 
     def sauvegarder(self):

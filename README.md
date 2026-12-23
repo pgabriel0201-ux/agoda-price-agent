@@ -128,3 +128,20 @@ Chaque jour à 17:00 (heure du Vietnam), l'agent met le prix des chambres de la 
 Tout se règle dans l'app, onglet Prix, carte « Baisse du soir » : prix tapé sur Agoda, heure, activer/désactiver, jours sans baisse.
 Si la baisse rate, l'agent réessaie une fois 15 minutes plus tard ; le résultat est dans les comptes rendus.
 Les réglages sont dans reglages/baisse_soir.json (gardé sur le VPS dans /opt/agent-prix/reglages).
+
+## Plusieurs plages de dates dans un message
+
+Tu peux écrire une plage par ligne, chacune avec son prix :
+
+```
+23/12 : 999 000 / chambre
+24-29/12 : 1 666 000 / chambre
+31/12 + 01/01 : 2 999 000 / chambre
+10/01-31/01 : 1 666 000 / chambre
+```
+
+L'agent les fait dans l'ordre (date par date, propriété par propriété).
+Les dates de janvier écrites en décembre passent toutes seules à l'année suivante.
+À la fin, le compte rendu donne l'état de chaque étape : faite, erreur, ou pas faite.
+L'app affiche une notification (verte si tout est bon, rouge sinon avec ce qui n'a pas été changé),
+et Telegram envoie le même résumé.
