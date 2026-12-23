@@ -9,7 +9,8 @@ import json
 import os
 from datetime import datetime
 
-DOSSIER_LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+# DOSSIER_LOGS peut être choisi par le programme qui lance (ex. le .bat sur le PC).
+DOSSIER_LOGS = os.getenv("DOSSIER_LOGS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 
 
 def expliquer(erreur, etape):

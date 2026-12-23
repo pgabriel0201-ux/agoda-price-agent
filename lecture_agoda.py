@@ -14,7 +14,8 @@ from playwright.async_api import async_playwright
 
 from agoda_updater import PROPRIETES, connexion, naviguer_vers_calendrier, fermer_popup
 
-DOSSIER_LOGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+# DOSSIER_LOGS peut être choisi par le programme qui lance (ex. le .bat sur le PC).
+DOSSIER_LOGS = os.getenv("DOSSIER_LOGS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 
 # Petit script lancé dans la page : résume les repères data-testid (les chiffres remplacés par #)
 # avec deux exemples de texte pour chacun.

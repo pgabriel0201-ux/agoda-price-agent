@@ -22,9 +22,21 @@ import httpx
 from dotenv import load_dotenv
 
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
-os.chdir(DOSSIER)
+# Sur ton PC, les fichiers sont rangés en sous-dossiers (« 1 - Agent IA… », « 2 - App… »).
+# RACINE est le dossier principal, celui qui contient .env et venv.
+PARENT = os.path.dirname(DOSSIER)
+RACINE = PARENT if not os.path.exists(os.path.join(DOSSIER, ".env")) and (
+    os.path.exists(os.path.join(PARENT, ".env")) or os.path.isdir(os.path.join(PARENT, "venv"))) else DOSSIER
+os.chdir(RACINE)
+# Python doit pouvoir trouver le code de l'agent IA dans les autres sous-dossiers.
+for nom in sorted(os.listdir(RACINE)):
+    chemin = os.path.join(RACINE, nom)
+    if os.path.isdir(chemin) and not nom.startswith((".", "_")) and nom not in ("venv", "logs") and \
+            any(f.endswith(".py") for f in os.listdir(chemin)):
+        sys.path.append(chemin)
 sys.path.insert(0, DOSSIER)
-FICHIER_ENV = os.path.join(DOSSIER, ".env")
+os.environ.setdefault("DOSSIER_LOGS", os.path.join(RACINE, "logs"))
+FICHIER_ENV = os.path.join(RACINE, ".env")
 load_dotenv(FICHIER_ENV)
 
 ATTENTE = 20  # secondes entre deux visites au serveur
