@@ -71,3 +71,89 @@ The Gmail account needs 2-Step Verification enabled to create an app password.
 - Agoda's login flow changes sometimes (password, one-time code, email link), so the login code may need updating.
 - I have not checked Agoda's terms of use on automation. Read them before using this on your own account.
 - Never commit your `.env` file: it contains your passwords and tokens.
+
+## Connexion à l'app Cherry Blossom
+
+L'onglet **Prix** de l'app Cherry Blossom peut piloter l'agent à la place de Telegram (Telegram continue de marcher avec `bot.py`).
+
+- `serveur_app.py` : petit serveur MCP local que l'app appelle (`analyser_prix`, `lancer_changement_prix`, `etat_changement_prix`).
+- `application_prix.py` : la même logique que `bot.py` après le « OK ».
+
+Installation (une fois) :
+1. `venv\Scripts\pip install mcp==2.3.0`
+2. Dans l'app Claude (bureau) : Paramètres → Développeur → Modifier la config, puis ajouter dans `claude_desktop_config.json` :
+   ```json
+   {
+     "mcpServers": {
+       "agent-prix": {
+         "command": "C:\\Users\\Gab\\OneDrive\\Documents\\GABRIEL\\Agent changement prix\\venv\\Scripts\\python.exe",
+         "args": ["C:\\Users\\Gab\\OneDrive\\Documents\\GABRIEL\\Agent changement prix\\serveur_app.py"]
+       }
+     }
+   }
+   ```
+3. Redémarrer l'app Claude, ouvrir l'app Cherry Blossom dedans, onglet Prix.
+
+L'app n'applique rien sur Agoda sans le bouton « Confirmer ».
+
+## Version en ligne (utilisable depuis n'importe quel iPhone)
+
+L'agent peut tourner sur un serveur avec le `Dockerfile` : il démarre alors en mode « serveur » (`AGENT_MODE=serveur`), avec Chromium sans écran.
+
+Variables à régler sur l'hébergeur (jamais dans le code) :
+`GROQ_API_KEY`, `AGODA_USERNAME`, `AGODA_PASSWORD`, `GMAIL_APP_PASSWORD`, et `AGENT_SECRET` (au moins 24 lettres ou chiffres, inventé par toi).
+
+L'adresse de l'agent est alors `https://<ton-serveur>/<AGENT_SECRET>/mcp`. Garde-la secrète : quiconque la connaît peut appeler l'agent.
+Dans Claude : Paramètres → Connecteurs → Ajouter un connecteur personnalisé, nom **Agent prix**, avec cette adresse.
+
+## Comptes rendus d'erreurs
+
+`compte_rendu.py` écrit, après chaque changement de prix, ce qui a marché et ce qui a raté (étape, propriété, cause probable, que faire).
+Si une propriété rate, l'agent continue avec les autres. Les comptes rendus sont gardés dans `logs/comptes_rendus.jsonl` et affichés dans l'onglet Prix de l'app.
+
+### Installation automatique sur un VPS (Hostinger, Ubuntu)
+
+Dans le terminal du VPS (hPanel > VPS > Gérer > Web Console), en root :
+
+```
+curl -fsSL https://raw.githubusercontent.com/pgabriel0201-ux/agoda-price-agent/app-cherry-blossom/installer_vps.sh -o installer_vps.sh && bash installer_vps.sh
+```
+
+Le script installe Docker, demande les secrets une seule fois (rangés dans /opt/agent-prix/.env), lance l'agent et Caddy (HTTPS automatique), puis affiche l'adresse à ajouter dans Claude comme connecteur « Agent prix ».
+Pour mettre à jour : `bash /opt/agent-prix/installer_vps.sh`.
+
+## Baisse du soir (automatique, sur le serveur)
+
+Chaque jour à 17:00 (heure du Vietnam), l'agent met le prix des chambres de la nuit même au prix choisi, sur les 4 propriétés (pas les maisons entières), sauf les dates exclues.
+Tout se règle dans l'app, onglet Prix, carte « Baisse du soir » : prix tapé sur Agoda, heure, activer/désactiver, jours sans baisse.
+Si la baisse rate, l'agent réessaie une fois 15 minutes plus tard ; le résultat est dans les comptes rendus.
+Les réglages sont dans reglages/baisse_soir.json (gardé sur le VPS dans /opt/agent-prix/reglages).
+
+## Plusieurs plages de dates dans un message
+
+Tu peux écrire une plage par ligne, chacune avec son prix :
+
+```
+23/12 : 999 000 / chambre
+24-29/12 : 1 666 000 / chambre
+31/12 + 01/01 : 2 999 000 / chambre
+10/01-31/01 : 1 666 000 / chambre
+```
+
+L'agent les fait dans l'ordre (date par date, propriété par propriété).
+Les dates de janvier écrites en décembre passent toutes seules à l'année suivante.
+À la fin, le compte rendu donne l'état de chaque étape : faite, erreur, ou pas faite.
+L'app affiche une notification (verte si tout est bon, rouge sinon avec ce qui n'a pas été changé),
+et Telegram envoie le même résumé.
+
+## Trip.com
+
+Écris le site dans ton message : « Trip : 24-29/12 : 1 666 000 / chambre » (Trip.com seulement)
+ou « Agoda : … » (Agoda seulement). Sans site écrit, l'agent change TOUS les sites (Agoda et Trip.com).
+La baisse du soir (17h) ne touche qu'Agoda.
+
+Sur Trip.com eBooking, l'agent choisit chaque établissement en haut de la page, puis pour chaque
+type de chambre utilise « Bulk Edit » (dates, jours, Rate, Save Changes).
+La connexion est gardée dans le dossier `profil_trip`. Si Trip.com demande de se reconnecter,
+l'agent utilise « Email Code » et lit le code dans Gmail. Si une vérification anti-robot apparaît,
+il ne la contourne pas : il attend que tu la fasses dans la fenêtre (5 minutes).
