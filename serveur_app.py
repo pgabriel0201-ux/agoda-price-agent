@@ -242,7 +242,7 @@ async def derniere_capture_connexion() -> dict:
 # ---------------------------------------------------------------- Mise à jour du code depuis GitHub
 DEPOT_BRUT = "https://raw.githubusercontent.com/pgabriel0201-ux/agoda-price-agent/{branche}/{fichier}"
 FICHIERS_CODE = ["serveur_app.py", "application_prix.py", "compte_rendu.py", "baisse_soir.py", "mails_reservation.py",
-                 "lecture_agoda.py", "agoda_updater.py", "parser.py"]
+                 "lecture_agoda.py", "agoda_updater.py", "parser.py", "trip_updater.py"]
 
 
 @serveur.tool(description="Met à jour le code de l'agent depuis son dépôt GitHub (fichiers Python seulement), vérifie chaque fichier puis redémarre l'agent (environ 10 secondes). Refusé si un changement de prix est en cours. Les réglages et les secrets ne changent pas.")

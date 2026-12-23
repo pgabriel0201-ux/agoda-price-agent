@@ -86,27 +86,39 @@ def preparer(donnees):
     return problemes
 
 
+NOMS_PLATEFORMES = {"agoda": "Agoda", "trip": "Trip.com"}
+
+
+def plateformes(donnees):
+    """Sur quels sites changer les prix. Par défaut : Agoda seulement (comme avant)."""
+    liste = [p for p in (donnees.get("plateformes") or ["agoda"]) if p in NOMS_PLATEFORMES]
+    return liste or ["agoda"]
+
+
 def etapes(donnees):
-    """Toutes les étapes à faire, dans l'ordre : (période, type, propriété, libellé, prix, jours, texte).
+    """Toutes les étapes à faire, dans l'ordre : (plateforme, période, type, propriété, libellé, prix, jours, texte).
+    Toutes les étapes Agoda d'abord, puis toutes celles de Trip.com (une seule connexion par site).
     À appeler après preparer()."""
     liste = []
-    for periode in periodes(donnees):
-        dates = libelle_dates(periode)
-        for bloc in periode.get("blocs") or []:
-            for nom in bloc.get("proprietes") or []:
-                for libelle, prix, jours in passages(bloc):
-                    liste.append((periode, "chambres", nom, libelle, prix, jours,
-                                  f"{dates} · {nom} : chambres, {libelle}, {prix} VND"))
-        for maison in periode.get("maisons") or []:
-            if maison.get("prix"):
-                liste.append((periode, "maison", maison["nom"], "maison entière", maison["prix"], None,
-                              f"{dates} · {maison['nom']} : maison entière, {maison['prix']} VND"))
+    for plateforme in plateformes(donnees):
+        site = NOMS_PLATEFORMES[plateforme]
+        for periode in periodes(donnees):
+            dates = libelle_dates(periode)
+            for bloc in periode.get("blocs") or []:
+                for nom in bloc.get("proprietes") or []:
+                    for libelle, prix, jours in passages(bloc):
+                        liste.append((plateforme, periode, "chambres", nom, libelle, prix, jours,
+                                      f"{site} · {dates} · {nom} : chambres, {libelle}, {prix} VND"))
+            for maison in periode.get("maisons") or []:
+                if maison.get("prix"):
+                    liste.append((plateforme, periode, "maison", maison["nom"], "maison entière", maison["prix"], TOUS_LES_JOURS,
+                                  f"{site} · {dates} · {maison['nom']} : maison entière, {maison['prix']} VND"))
     return liste
 
 
 def resume_lisible(donnees):
     """Texte court à relire avant de confirmer (Telegram)."""
-    lignes = []
+    lignes = ["🌐 " + " + ".join(NOMS_PLATEFORMES[p] for p in plateformes(donnees))]
     for periode in periodes(donnees):
         lignes.append(f"📅 {libelle_dates(periode)}")
         for bloc in periode.get("blocs") or []:
@@ -115,11 +127,11 @@ def resume_lisible(donnees):
                 lignes.append(f"   {noms} · chambres {libelle} : {prix}")
         for maison in periode.get("maisons") or []:
             lignes.append(f"   {maison.get('nom')} · maison entière : {maison.get('prix')}")
-    return "\n".join(lignes) if lignes else "Aucun prix trouvé."
+    return "\n".join(lignes)
 
 
 async def appliquer_donnees(donnees, journal):
-    """Se connecte à Agoda et applique les prix, période par période.
+    """Se connecte à chaque site demandé (Agoda, Trip.com) et applique les prix, période par période.
 
     journal(texte) reçoit chaque étape. Renvoie un CompteRendu qui dit ce qui
     a été fait, ce qui a raté et ce qui n'a pas pu être atteint.
@@ -140,49 +152,106 @@ async def appliquer_donnees(donnees, journal):
     journal(f"{len(a_faire)} étape(s) prévue(s) sur {len(periodes(donnees))} période(s).")
 
     async with async_playwright() as p:
-        etape = "Ouverture du navigateur"
-        try:
-            navigateur = await p.chromium.launch(headless=os.getenv("NAVIGATEUR_SANS_ECRAN") == "1")
-            page = await navigateur.new_page()
-            etape = "Connexion à Agoda"
-            journal("Connexion à Agoda…")
-            ok = await connexion(page)
-        except Exception as e:
-            journal(f"Erreur : {etape}.")
-            cr.erreur(etape, e)
-            return cr
-        if not ok:
-            journal("Connexion échouée.")
-            try:
-                from lecture_agoda import capturer_page
-                await capturer_page(page)
-            except Exception:
-                pass
-            cr.erreur("Connexion à Agoda", quoi="Agoda a refusé la connexion ou le mail de vérification n'est pas arrivé en 60 secondes.",
-                      que_faire="Vérifie AGODA_USERNAME, AGODA_PASSWORD et GMAIL_APP_PASSWORD, puis relance.")
-            await navigateur.close()
-            return cr
-        journal("Connexion réussie.")
-
-        for numero, (periode, sorte, nom, libelle, prix, jours, texte) in enumerate(a_faire, 1):
-            if page.is_closed():
-                journal("Le navigateur s'est fermé : j'arrête ici.")
-                cr.erreur("Navigateur", quoi="La fenêtre du navigateur s'est fermée pendant le travail.",
-                          que_faire="Relance seulement les étapes « pas faites » ci-dessous.")
-                break
-            debut, fin = periode["date_debut"], periode["date_fin"]
-            journal(f"[{numero}/{len(a_faire)}] {texte}…")
-            try:
-                if sorte == "chambres":
-                    await appliquer_prix_toutes_chambres(page, nom, debut, fin, prix, jours)
-                else:
-                    await appliquer_prix_maisons(page, nom, debut, fin, prix)
-                cr.reussite(texte, etape_prevue=texte)
-                _delai_humain()
-            except Exception as e:
-                journal(f"Erreur sur « {texte} », je passe à la suite.")
-                cr.erreur(f"{libelle_dates(periode)} · prix {libelle}", e, propriete=nom, etape_prevue=texte)
-
-        await navigateur.close()
+        deja = 0  # pour numéroter les étapes de 1 à N sur tous les sites
+        for plateforme in plateformes(donnees):
+            les_etapes = [e for e in a_faire if e[0] == plateforme]
+            numeros = (deja, len(a_faire))
+            if plateforme == "agoda":
+                await _faire_agoda(p, les_etapes, cr, journal, numeros)
+            else:
+                await _faire_trip(p, les_etapes, cr, journal, numeros)
+            deja += len(les_etapes)
     journal(cr.resume())
     return cr
+
+
+async def _faire_les_etapes(page, les_etapes, cr, journal, appliquer, numeros=(0, None)):
+    deja, total = numeros
+    for numero, (plateforme, periode, sorte, nom, libelle, prix, jours, texte) in enumerate(les_etapes, 1):
+        if page.is_closed():
+            journal("Le navigateur s'est fermé : j'arrête ici.")
+            cr.erreur("Navigateur", quoi="La fenêtre du navigateur s'est fermée pendant le travail.",
+                      que_faire="Relance seulement les étapes « pas faites » ci-dessous.")
+            return
+        journal(f"[{deja + numero}/{total or len(les_etapes)}] {texte}…")
+        try:
+            await appliquer(sorte, nom, periode["date_debut"], periode["date_fin"], prix, jours)
+            cr.reussite(texte, etape_prevue=texte)
+            _delai_humain()
+        except Exception as e:
+            journal(f"Erreur sur « {texte} », je passe à la suite.")
+            try:  # photo de la page pour comprendre l'erreur (logs/erreur_agoda.jpg ou erreur_trip.jpg)
+                from lecture_agoda import capturer_page
+                await capturer_page(page, f"erreur_{plateforme}")
+            except Exception:
+                pass
+            cr.erreur(f"{NOMS_PLATEFORMES[plateforme]} · {libelle_dates(periode)} · prix {libelle}", e, propriete=nom, etape_prevue=texte)
+
+
+async def _faire_agoda(p, les_etapes, cr, journal, numeros=(0, None)):
+    etape = "Ouverture du navigateur"
+    try:
+        navigateur = await p.chromium.launch(headless=os.getenv("NAVIGATEUR_SANS_ECRAN") == "1")
+        page = await navigateur.new_page()
+        etape = "Connexion à Agoda"
+        journal("Connexion à Agoda…")
+        ok = await connexion(page)
+    except Exception as e:
+        journal(f"Erreur : {etape}.")
+        cr.erreur(etape, e)
+        return
+    if not ok:
+        journal("Connexion échouée.")
+        try:
+            from lecture_agoda import capturer_page
+            await capturer_page(page)
+        except Exception:
+            pass
+        cr.erreur("Connexion à Agoda", quoi="Agoda a refusé la connexion ou le mail de vérification n'est pas arrivé en 60 secondes.",
+                  que_faire="Vérifie AGODA_USERNAME, AGODA_PASSWORD et GMAIL_APP_PASSWORD, puis relance.")
+        await navigateur.close()
+        return
+    journal("Connexion réussie.")
+
+    async def appliquer(sorte, nom, debut, fin, prix, jours):
+        if sorte == "chambres":
+            await appliquer_prix_toutes_chambres(page, nom, debut, fin, prix, jours)
+        else:
+            await appliquer_prix_maisons(page, nom, debut, fin, prix)
+
+    await _faire_les_etapes(page, les_etapes, cr, journal, appliquer, numeros)
+    await navigateur.close()
+
+
+async def _faire_trip(p, les_etapes, cr, journal, numeros=(0, None)):
+    from trip_updater import connexion_trip, appliquer_prix_trip, DOSSIER_PROFIL
+
+    etape = "Ouverture du navigateur (Trip.com)"
+    try:
+        os.makedirs(DOSSIER_PROFIL, exist_ok=True)
+        # Profil gardé sur le disque : la connexion Trip.com reste d'une fois sur l'autre.
+        contexte = await p.chromium.launch_persistent_context(DOSSIER_PROFIL, headless=os.getenv("NAVIGATEUR_SANS_ECRAN") == "1",
+                                                               viewport={"width": 1366, "height": 850})
+        page = contexte.pages[0] if contexte.pages else await contexte.new_page()
+        etape = "Connexion à Trip.com"
+        ok = await connexion_trip(page, journal)
+    except Exception as e:
+        journal(f"Erreur : {etape}.")
+        cr.erreur(etape, e)
+        return
+    if not ok:
+        try:
+            from lecture_agoda import capturer_page
+            await capturer_page(page, "connexion_trip")
+        except Exception:
+            pass
+        cr.erreur("Connexion à Trip.com", quoi="La connexion à Trip.com eBooking n'a pas abouti en 5 minutes.",
+                  que_faire="Relance et connecte-toi dans la fenêtre Trip.com quand elle s'ouvre (code par mail).")
+        await contexte.close()
+        return
+
+    async def appliquer(sorte, nom, debut, fin, prix, jours):
+        await appliquer_prix_trip(page, nom, debut, fin, prix, jours, maison=(sorte == "maison"), journal=journal)
+
+    await _faire_les_etapes(page, les_etapes, cr, journal, appliquer, numeros)
+    await contexte.close()

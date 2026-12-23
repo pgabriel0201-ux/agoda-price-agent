@@ -5,3 +5,4 @@ __pycache__/
 .git/
 *.log
 reglages/
+profil_trip/

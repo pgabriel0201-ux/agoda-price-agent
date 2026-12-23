@@ -145,3 +145,14 @@ Les dates de janvier écrites en décembre passent toutes seules à l'année sui
 À la fin, le compte rendu donne l'état de chaque étape : faite, erreur, ou pas faite.
 L'app affiche une notification (verte si tout est bon, rouge sinon avec ce qui n'a pas été changé),
 et Telegram envoie le même résumé.
+
+## Trip.com
+
+Écris le site dans ton message : « Trip : 24-29/12 : 1 666 000 / chambre » (Trip.com seulement)
+ou « Agoda + Trip : … » (les deux). Sans site écrit, l'agent change seulement Agoda, comme avant.
+
+Sur Trip.com eBooking, l'agent choisit chaque établissement en haut de la page, puis pour chaque
+type de chambre utilise « Bulk Edit » (dates, jours, Rate, Save Changes).
+La connexion est gardée dans le dossier `profil_trip`. Si Trip.com demande de se reconnecter,
+l'agent utilise « Email Code » et lit le code dans Gmail. Si une vérification anti-robot apparaît,
+il ne la contourne pas : il attend que tu la fasses dans la fenêtre (5 minutes).
